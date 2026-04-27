@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "read_file",
+      "list_files",
+      "grep_search",
+      "run_shell(python -m pytest*)"
+    ],
+    "deny": [
+      "run_shell(git push*)",
+      "run_shell(git reset*)",
+      "run_shell(rm *)",
+      "write_file(.claude/*)",
+      "edit_file(.claude/*)"
+    ]
+  }
+}
