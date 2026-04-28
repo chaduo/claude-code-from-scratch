@@ -1,297 +1,94 @@
-<div align="center">
-
 # Claude Code From Scratch
 
-**一步一步，从零造一个 Claude Code**
+**工业级本地 AI Coding Agent（支持 MCP / 长上下文 / 权限控制）**
 
-[![GitHub stars](https://img.shields.io/github/stars/Windy3f3f3f3f/claude-code-from-scratch?style=flat-square&logo=github)](https://github.com/Windy3f3f3f3f/claude-code-from-scratch)
-[![GitHub forks](https://img.shields.io/github/forks/Windy3f3f3f3f/claude-code-from-scratch?style=flat-square&logo=github)](https://github.com/Windy3f3f3f3f/claude-code-from-scratch/fork)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)](#)
-[![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)](#)
-[![Lines of Code](https://img.shields.io/badge/~4300_lines-minimal-green?style=flat-square)](#)
+Claude-Agent-Core 是一款专为复杂长程编码任务设计的本地化 AI Agent 底层框架。本项目构建了包含**多级上下文渐进压缩**、**旁路记忆召回 (Agentic RAG)** 与**状态机纵深防御**的硬核基座。
 
-<br/>
+通过原生集成业内最新的 **MCP (Model Context Protocol)** 标准，本框架实现了外部工具链的零代码侵入式路由。无论是直接作为日常开发的命令行 Copilot，还是作为企业级专属 Coding Agent 的二次开发脚手架，均能提供极度稳定、高安全边界的任务调度体验。
 
-[**📘 在线阅读教程 →**](https://windy3f3f3f3f.github.io/claude-code-from-scratch/)
-&nbsp;&nbsp;|&nbsp;&nbsp;
-[📘 Read Tutorial (English) →](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/en/)
-&nbsp;&nbsp;|&nbsp;&nbsp;
-[English](./README_EN.md)
+## 核心特性
 
-<br/>
+- **4 层上下文压缩**：budget trimming、snip、micro-compact、auto-compact，专门解决长对话和大结果的 token 爆炸
+- **异步记忆召回**：用户输入后并发预取相关记忆，减少主循环阻塞，提升连续对话体验
+- **状态机权限控制**：Plan Mode、安全确认、allow/deny 规则和危险命令拦截，默认按最小权限执行
+- **MCP 动态工具路由**：通过 JSON-RPC over stdio 动态接入外部工具，统一映射为 `mcp__server__tool`
 
-> 📖 **想深入了解原理？** 姊妹项目 **[How Claude Code Works](https://github.com/Windy3f3f3f3f/how-claude-code-works)** — 12 篇专题，33 万字，从源码级别深度解析 Claude Code 架构
+## 核心架构
 
-</div>
+```mermaid
+graph TB
+    User["用户输入"] --> CLI["cli.py<br/>CLI 入口 / REPL"]
+    CLI --> Agent["agent.py<br/>Agent 主循环"]
+    Agent --> Prompt["prompt.py<br/>System Prompt"]
+    Agent --> API{"API 后端"}
+    API -->|"Anthropic"| AnthropicSDK["Anthropic SDK"]
+    API -->|"OpenAI 兼容"| OpenAISDK["OpenAI SDK"]
+    Agent --> Tools["tools.py<br/>工具系统"]
+    Tools --> FS["文件读写"]
+    Tools --> Shell["Shell 命令"]
+    Tools --> Search["搜索工具"]
+    Tools --> SkillTool["skill 工具"]
+    Tools --> WebFetch["web_fetch"]
+    Agent --> SubAgent["subagent.py<br/>子 Agent"]
+    SubAgent -.->|"fork-return"| Agent
+    Agent --> Memory["memory.py<br/>记忆系统"]
+    Prompt --> Memory
+    Prompt --> Skills["skills.py<br/>技能系统"]
+    Agent --> MCP["mcp.py<br/>MCP 集成"]
+    MCP --> ExtTools["外部工具服务器"]
+    Agent --> Session["session.py<br/>会话管理"]
+    Agent --> UI["ui.py<br/>终端 UI"]
 
----
-
-**Claude Code 开源了 50 万行 TypeScript。读不动？**
-
-本项目用 **~4300 行代码**（TypeScript 和 Python 两个版本分别实现）复现了 Claude Code 的核心架构——Agent Loop、13 个工具（含并行执行 + 流式早期启动）、4 层上下文压缩、语义记忆召回、技能系统、多 Agent、MCP 集成……每一步都对照真实源码讲解"它怎么做的 → 我们怎么简化的"。
-
-这不是 demo，是一份**分步教程**——13 章内容，跟着动手写几千行代码，快速理解 Claude Code 这样最好用的 coding agent 的精髓。读完你就理解了 coding agent 的工作原理，无需啃那几十万行代码。
-
-<div align="center">
-  <video src="https://github.com/user-attachments/assets/4f6597e2-6ea3-45ae-8a6b-77662c4e9540" width="100%" autoplay loop muted playsinline></video>
-</div>
-
-## 📖 分步教程
-
-13 章内容，分两个阶段——先构建一个可用的 Coding Agent，再逐步添加进阶能力。每章都贴真实代码 + Claude Code 源码对照：
-
-| 章节 | 内容 | 对应源码 |
-|------|------|---------|
-| **Phase 1: 构建一个可用的 Coding Agent** | | |
-| [1. Agent Loop](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/01-agent-loop) | 核心循环：调用 LLM → 执行工具 → 重复 | `agent.ts` ↔ `query.ts` |
-| [2. 工具系统](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/02-tools) | 13 个工具 + mtime 防护 + 延迟加载 | `tools.ts` ↔ `Tool.ts` + 66 工具 |
-| [3. System Prompt](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/03-system-prompt) | 提示词工程 + @include 语法 | `prompt.ts` ↔ `prompts.ts` |
-| [4. CLI 与会话](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/04-cli-session) | REPL、Ctrl+C、会话持久化 | `cli.ts` ↔ `cli.tsx` |
-| [5. 流式输出](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/05-streaming) | 双后端 + 流式工具执行 + 并行执行 | `agent.ts` ↔ `api/claude.ts` |
-| [6. 权限与安全](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/06-permissions) | 5 模式 + 声明式规则 + 危险检测 | `tools.ts` ↔ `permissions/` (52KB) |
-| [7. 上下文管理](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/07-context) | 4 层压缩 + 大结果持久化 | `agent.ts` ↔ `compact/` |
-| **Phase 2: 进阶能力** | | |
-| [8. 记忆系统](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/08-memory) | 4 类型记忆 + 语义召回 + 异步预取 | `memory.ts` ↔ `memory.ts` |
-| [9. 技能系统](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/09-skills) | 技能发现 + inline/fork 双模式 | `skills.ts` ↔ `SkillTool/` |
-| [10. Plan Mode](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/10-plan-mode) | 只读规划 + 4 选项审批工作流 | `agent.ts` ↔ `EnterPlanMode` |
-| [11. 多 Agent](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/11-multi-agent) | Sub-Agent fork-return 多 Agent 架构 | `subagent.ts` ↔ `AgentTool/` |
-| [12. MCP 集成](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/12-mcp) | JSON-RPC over stdio 连接外部工具 | `mcp.ts` ↔ `mcpClient.ts` |
-| [13. 架构对比](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/13-whats-next) | 完整对比 + 扩展方向 | 全局 |
-| [14. 功能测试](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/14-testing) | 19 项手动测试覆盖全部功能 | `test/` |
-
-## 🚀 快速开始
-
-**TypeScript 版**
-
-```bash
-git clone https://github.com/Windy3f3f3f3f/claude-code-from-scratch.git
-cd claude-code-from-scratch
-npm install && npm run build
+    style Agent fill:#7c5cfc,color:#fff
+    style Tools fill:#e8e0ff
+    style CLI fill:#e8e0ff
+    style Memory fill:#ffe0e0
+    style Skills fill:#ffe0e0
+    style SubAgent fill:#e0ffe0
+    style MCP fill:#e0f0ff
 ```
 
-**Python 版**（需要 Python 3.11+，[详细说明](./python/README.md)）
+- **主线流转**：用户输入 → CLI 拦截 → Agent 核心循环 → 模型规划决策 → 工具路由执行 → 结果观测反馈 → 迭代直至完成。
+  - **`cli.py` (入口与交互)**：解析命令行参数，提供类似 IDE 的交互式 REPL，并负责处理 Slash Commands（斜杠命令）的入口拦截。
+  - **`agent.py` (核心引擎)**：系统大脑。负责消息组装、多模态 API 调度、流式响应解析、工具路由，以及极其重要的**上下文压缩流水线**与 Token 预算控制。
+  - **`prompt.py` (上下文注入)**：动态组装器。将静态提示词模板与动态环境信息（系统 OS、目录结构、Git 状态、记忆池、可用技能）深度融合为 System Prompt。
+  - **`tools.py` (工具基座)**：内置工具栈。包含核心工具的定义与执行逻辑，内建权限校验门禁（check_permission）与工具“延迟加载（Lazy Loading）”机制。
+  - **`memory.py` & `skills.py` (知识与工作流)**：`memory.py` 使 Agent 具备跨会话认知能力并支持旁路语义召回；`skills.py` 提供可复用的标准作业流（SOP）。二者均在 Agent 启动阶段动态注入上下文。
+  - **`subagent.py` (多智能体编排)**：分身机制。当任务过于庞大或需要严格权限隔离时，通过 `fork` 拉起具备独立上下文的子智能体处理子任务，完成后仅返回核心结论给主 Agent。
+  - **`mcp.py` (外部能力扩展)**：MCP 协议客户端。通过底层的 JSON-RPC over stdio 标准协议，动态发现并无缝桥接外部工具服务器。
+  - **`session.py` (状态管理)**：会话持久化。将对话历史与运行状态实时本地落盘，支持通过 `--resume` 实现无缝断点恢复。
+  - **`ui.py` (视图层)**：终端渲染引擎。负责终端日志的颜色高亮、格式化排版以及流式打字机效果。
 
-```bash
-cd python
-pip install -e .
-mini-claude-py          # 命令行入口（避免与 TS 版 mini-claude 冲突）
-python -m mini_claude   # 或用 python -m 方式运行
-```
+## Demo
 
-### 配置 API
+本框架不仅能完成基础的代码生成，更具备**工具链路由**与**环境自主执行**的闭环能力。 
 
-支持两种后端，通过环境变量自动识别：（支持自定义base url）
+#### 场景一：外部工具路由与链式审查 (Custom MCP Skill) 
 
-**方式一：Anthropic 格式（推荐）**
+###### *展示：Skill 拦截 -> MCP 外部工具 JSON 解析 -> 发现错误 -> 调用内置 File 工具生成修复代码。*
 
-```bash
-export ANTHROPIC_API_KEY="sk-ant-xxx"
-# 可选：使用代理
-export ANTHROPIC_BASE_URL="https://aihubmix.com"
-```
+<video src="D:\Desktop\研1\实习准备\claude-code-from-scratch-main\claude-code-from-scratch-main\贪吃蛇演示.mp4"></video>
 
-**方式二：OpenAI 兼容格式**
+<video src="D:\Desktop\研1\实习准备\claude-code-from-scratch-main\claude-code-from-scratch-main\MCP 审计流演示.mp4"></video>  
 
-```bash
-export OPENAI_API_KEY="sk-xxx"
-export OPENAI_BASE_URL="https://api.openai.com/v1"
-```
+**Tech Note:** 此处 Agent 自动跨越了 Python 主循环与外部 Node.js 服务的边界，完成了零侵入式调用。
 
-默认模型为 `claude-opus-4-6`，可通过环境变量或命令行参数自定义：
+ #### 场景二：Autonomous Coding 与权限沙盒 (Snake Game) *展示：长文本代码生成 -> 写入磁盘 -> 触发命令沙盒拦截 -> 人类授权执行 -> 成功运行。*
 
-```bash
-export MINI_CLAUDE_MODEL="claude-sonnet-4-6"    # 环境变量方式
-npm start -- --model gpt-4o                      # 命令行方式（优先级更高）
-```
+<video src="D:\Desktop\研1\实习准备\claude-code-from-scratch-main\claude-code-from-scratch-main\贪吃蛇演示.mp4"></video>
 
-### 运行
+  **Tech Note:** 即使大模型生成了正确的 `python snake.py` 运行指令，底层的 State Machine 依然会物理拦截高危的 Shell 操作，确保 `Human-in-the-loop`（人类始终在环)。
 
-**TypeScript 版**
+## 核心拓展
 
-```bash
-npm start                    # 交互式 REPL 模式（推荐）
-npm start -- --resume        # 恢复上次会话继续对话
-npm start -- --yolo          # 跳过安全确认（危险命令自动执行）
-npm start -- --plan          # Plan 模式：只分析不修改
-npm start -- --accept-edits  # 自动批准文件编辑
-npm start -- --dont-ask      # CI 模式：需确认的操作自动拒绝
-npm start -- --max-cost 0.50 # 费用限制（美元）
-npm start -- --max-turns 20  # 轮次限制
-```
+本项目在吸收基础 Agent Loop 理论体系后，为解决“外部系统孤岛”与“大模型权限泛滥”两大痛点，进行了拓展实现：
 
-**Python 版**
+- **MCP 动态工具接入**：通过 Node.js JSON-RPC 通信接入外部工具，运行时自动发现并路由
+- **自定义 Skill：json_audit**：把 JSON 审查流程封装成可复用技能，支持自动校验边界 case
+- **工具权限隔离**：在工具路由层注入了声明式的 `allow/deny` 鉴权中间件。配合系统底层的 Plan Mode 状态机，实现了动态的读写权限升降级，确保高风险操作（如 `run_shell`）严格遵循**最小权限原则 (PoLP)** 和 `Human-in-the-loop` 审批。
+- **项目级规则配置**：将配置项剥离出核心代码，设计了级联的规则引擎目录（涵盖权限、安全隔离、技能池、MCP 节点配置）。为框架赋予了**热插拔**能力，使其具备了随时外挂企业内部数据库、Jira 或 Slack 接口的生产级脚手架标准。
 
-```bash
-mini-claude-py               # 交互式 REPL 模式（推荐）
-mini-claude-py --resume      # 恢复上次会话继续对话
-mini-claude-py --yolo        # 跳过安全确认
-mini-claude-py --plan        # Plan 模式：只分析不修改
-mini-claude-py --accept-edits # 自动批准文件编辑
-mini-claude-py --dont-ask    # CI 模式：需确认的操作自动拒绝
-mini-claude-py --max-cost 0.50 # 费用限制（美元）
-mini-claude-py --max-turns 20  # 轮次限制
-```
+## 致谢
 
-全局安装后可在任意目录使用：
+本项目基于 Claude Code 的公开设计思路、[How Claude Code Works](https://github.com/Windy3f3f3f3f/how-claude-code-works) 的源码级讲解，以及官方相关文档和社区实践进行学习与重构。
 
-**TypeScript 版**
-
-```bash
-npm link                     # 全局安装
-cd ~/your-project
-mini-claude                  # 直接启动
-```
-
-**Python 版**
-
-```bash
-cd python
-pip install -e .             # 全局安装（editable 模式）
-cd ~/your-project
-mini-claude-py               # 直接启动
-```
-
-### REPL 命令
-
-| 命令 | 功能 |
-|------|------|
-| `/clear` | 清空对话历史 |
-| `/cost` | 显示累计 token 用量和费用估算 |
-| `/compact` | 手动触发对话压缩 |
-| `/memory` | 列出所有已保存的记忆 |
-| `/skills` | 列出可用的技能 |
-| `/<skill>` | 调用已注册的技能（如 `/commit`） |
-
-> 详见 [CLI 与会话](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/04-cli-session) 和 [功能测试](https://windy3f3f3f3f.github.io/claude-code-from-scratch/#/docs/14-testing)
-
-## ⚖️ 与 Claude Code 的对比
-
-| 维度 | Claude Code | Mini Claude Code |
-|------|------------|-----------------|
-| 定位 | 生产级编程智能体 | 教学 / 最小可用实现 |
-| 工具数量 | 66+ 内置工具 | 13 个工具（6 核心 + web_fetch + tool_search + skill + agent + plan mode） |
-| 工具执行 | 并发 + streaming 早期启动 | 并行执行 + streaming 早期启动 |
-| 上下文管理 | 4 级压缩流水线 | 4 层压缩 + 大结果持久化（>30KB） |
-| 权限系统 | 7 层 + AST 分析 | 5 种模式 + 声明式规则 + 正则检测 |
-| 编辑验证 | 14 步流水线 | 引号容错 + 唯一性 + mtime 防护 + diff 输出 |
-| 记忆系统 | 4 类型 + 语义召回 | 4 类型 + 语义召回 + 异步预取 |
-| 技能系统 | 6 源 + inline/fork | 2 源 + inline/fork |
-| 多 Agent | Sub-Agent + Coordinator + Swarm | Sub-Agent（3 内置 + 自定义 Agent） |
-| MCP 集成 | mcpClient.ts + 动态工具发现 | McpManager + JSON-RPC over stdio |
-| 预算控制 | USD/轮次/abort 三维 | USD + 轮次限制 |
-| 代码量 | 50 万+ 行 | ~4300 行（TS）/ ~3800 行（Python） |
-
-## ⚡ 核心能力
-
-- **Agent 循环**：自动调用工具、处理结果、持续迭代，直到任务完成
-- **13 个工具**：读写编辑文件（mtime 防护）、搜索、Shell、WebFetch、ToolSearch（延迟加载）、技能、子 Agent、Plan Mode
-- **流式输出**：逐字实时显示，Anthropic + OpenAI 双后端，streaming 工具早期执行
-- **并行工具执行**：只读工具（read_file、grep_search 等）自动并发，2-3x 加速
-- **4 层上下文压缩**：budget 截断 → stale snip → microcompact → auto-compact + 大结果持久化（>30KB 写磁盘）
-- **权限系统**：5 种模式 + `.claude/settings.json` 声明式 allow/deny 规则 + 16 个危险命令正则
-- **记忆系统**：4 类型记忆 + 语义召回（sideQuery 调模型选择相关记忆）+ 异步预取
-- **技能系统**：`.claude/skills/` 目录加载，支持 inline 注入和 fork 子 Agent 两种执行模式
-- **多 Agent**：Sub-Agent fork-return 模式（3 内置类型 + `.claude/agents/` 自定义类型）
-- **MCP 集成**：JSON-RPC over stdio 连接外部工具服务器，动态工具发现与调用转发
-- **System Prompt**：@include 语法递归引入、.claude/rules/ 自动加载、模板变量替换
-- **Extended Thinking**：支持 Anthropic 扩展思考（`--thinking`），adaptive/enabled/disabled 三模式
-- **预算控制**：`--max-cost` 费用限制 + `--max-turns` 轮次限制，超限自动停止
-- **会话持久化**：自动保存对话，`--resume` 恢复上次会话
-- **跨平台**：Windows / macOS / Linux，自动检测 shell（PowerShell / bash / zsh）
-- **错误恢复**：API 限流/过载时指数退避 + 随机抖动重试（最多 3 次），Ctrl+C 优雅中断
-
-## 📁 项目结构
-
-```
-src/                # TypeScript 版
-├── agent.ts        # Agent 循环：流式、并行执行、4 层压缩、预算   (1501 行)
-├── tools.ts        # 工具：13 工具 + mtime 防护 + 延迟加载       (858 行)
-├── cli.ts          # CLI 入口：参数解析、REPL、预算 flags         (371 行)
-├── memory.ts       # 记忆系统：4 类型 + 语义召回 + 异步预取       (376 行)
-├── mcp.ts          # MCP 客户端：JSON-RPC over stdio             (266 行)
-├── prompt.ts       # System Prompt：@include + 模板 + 注入       (230 行)
-├── ui.ts           # 终端输出：彩色显示、格式化、子 Agent 显示    (211 行)
-├── subagent.ts     # 子 Agent：3 内置 + 自定义 Agent 发现         (199 行)
-├── skills.ts       # 技能系统：目录发现 + inline/fork 双模式      (175 行)
-├── session.ts      # 会话持久化：保存/恢复/列表                   (63 行)
-├── frontmatter.ts  # 共享 YAML frontmatter 解析器                (41 行)
-                                                    总计: ~4291 行
-
-python/             # Python 版（功能一致）
-├── mini_claude/
-│   ├── agent.py, tools.py, __main__.py, ui.py, prompt.py,
-│   ├── session.py, memory.py, skills.py, subagent.py,
-│   ├── mcp_client.py, frontmatter.py
-│   └── system_prompt.md
-└── pyproject.toml                                  总计: ~3811 行
-```
-
-## 🏗️ 架构图
-
-```
-用户输入
-  │
-  ▼
-┌─────────────────────────────────────┐
-│          Agent Loop                 │
-│                                     │
-│  消息历史 → API (流式) → 实时输出   │
-│       ▲                   │         │
-│       │              ┌────┴───┐     │
-│       │              │文本输出│     │
-│       │              │工具调用│     │
-│       │              └────┬───┘     │
-│       │                   │         │
-│       │   ┌───────┐ ┌────▼───┐     │
-│       │   │截断保护│←│工具执行│     │
-│       │   └───────┘ └────┬───┘     │
-│       │                   │         │
-│       │   ┌───────────────▼───┐     │
-│       └───│Token 追踪 + 压缩 │     │
-│           └───────────────────┘     │
-└─────────────────────────────────────┘
-  │
-  ▼
-任务完成 → 自动保存会话
-```
-
-## 🔗 相关项目
-
-- **[how-claude-code-works](https://github.com/Windy3f3f3f3f/how-claude-code-works)** — Claude Code 源码架构深度解析（12 篇专题，33 万字）
-
-## 🤝 贡献者
-
-| <img src="https://github.com/Windy3f3f3f3f.png" width="60" /> | <img src="https://github.com/davidweidawang.png" width="60" /> | <img src="./assets/kaibo.jpg" width="60" /> |
-|:---:|:---:|:---:|
-| [@Windy3f3f3f3f](https://github.com/Windy3f3f3f3f) | [@davidweidawang](https://github.com/davidweidawang) | [Kaibo Huang](https://scholar.google.com/citations?user=C7B5X5IAAAAJ&hl=zh-CN) |
-
-## 🙏 致谢
-
-感谢 [LINUX DO](https://linux.do/) 社区的支持与讨论。
-
-## 💬 更多交流
-
-<div align="center">
-
-**加入 AI Agent 工坊 交流群**
-
-<img src="./assets/qq.jpg" width="280" alt="QQ 群二维码" />
-
-QQ 群号：**1090526244**
-
-</div>
-
-## 📈 Star History
-
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Windy3f3f3f3f/claude-code-from-scratch&type=Date&theme=dark" />
-  <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Windy3f3f3f3f/claude-code-from-scratch&type=Date" />
-  <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Windy3f3f3f3f/claude-code-from-scratch&type=Date" width="600" />
-</picture>
-</div>
-
-## 📄 License
-
-MIT

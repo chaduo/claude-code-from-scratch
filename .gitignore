@@ -2,3 +2,6 @@ node_modules/
 dist/
 .env
 __pycache__/
+*.mp4
+*.egg-info/
+build/
