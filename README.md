@@ -67,15 +67,21 @@ graph TB
 
 ###### *展示：Skill 拦截 -> MCP 外部工具 JSON 解析 -> 发现错误 -> 调用内置 File 工具生成修复代码。*
 
-<video src="D:\Desktop\研1\实习准备\claude-code-from-scratch-main\claude-code-from-scratch-main\贪吃蛇演示.mp4"></video>
 
-<video src="D:\Desktop\研1\实习准备\claude-code-from-scratch-main\claude-code-from-scratch-main\MCP 审计流演示.mp4"></video>  
+
+https://github.com/user-attachments/assets/8a79ff7c-b3c9-4d8b-aabe-a74f650a2640
+
+
 
 **Tech Note:** 此处 Agent 自动跨越了 Python 主循环与外部 Node.js 服务的边界，完成了零侵入式调用。
 
  #### 场景二：Autonomous Coding 与权限沙盒 (Snake Game) *展示：长文本代码生成 -> 写入磁盘 -> 触发命令沙盒拦截 -> 人类授权执行 -> 成功运行。*
 
-<video src="D:\Desktop\研1\实习准备\claude-code-from-scratch-main\claude-code-from-scratch-main\贪吃蛇演示.mp4"></video>
+
+
+https://github.com/user-attachments/assets/a438972f-67ca-404d-a92b-c4c610487b24
+
+
 
   **Tech Note:** 即使大模型生成了正确的 `python snake.py` 运行指令，底层的 State Machine 依然会物理拦截高危的 Shell 操作，确保 `Human-in-the-loop`（人类始终在环)。
 
