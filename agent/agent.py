@@ -7,12 +7,14 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Awaitable
 
 import anthropic
+import httpx
 import openai
 
 from .tools import (
@@ -121,6 +123,11 @@ def _get_max_output_tokens(model: str) -> int:
     return 16384
 
 
+def _needs_file_tool(user_message: str) -> bool:
+    text = user_message.lower()
+    return any(token in text for token in ("read_file", "readme", "读取", "查看", "打开", "文件", "目录"))
+
+
 # ─── Convert tools to OpenAI format ─────────────────────────
 
 
@@ -156,6 +163,7 @@ class Agent:
         *,
         permission_mode: str = "default",
         model: str = "claude-opus-4-6",
+        memory_model: str | None = None,
         api_base: str | None = None,
         anthropic_base_url: str | None = None,
         api_key: str | None = None,
@@ -171,6 +179,7 @@ class Agent:
         self.permission_mode = permission_mode
         self.thinking = thinking
         self.model = model
+        self.memory_model = memory_model or model
         self.use_openai = bool(api_base)
         self.is_sub_agent = is_sub_agent
         self.verbose = verbose
@@ -233,7 +242,11 @@ class Agent:
 
         # Initialize clients
         if self.use_openai:
-            self._openai_client = openai.AsyncOpenAI(base_url=api_base, api_key=api_key)
+            self._openai_client = openai.AsyncOpenAI(
+                base_url=api_base,
+                api_key=api_key,
+                http_client=httpx.AsyncClient(proxy=None, trust_env=False),
+            )
             self._anthropic_client = None
             self._openai_messages.append({"role": "system", "content": self._system_prompt})
         else:
@@ -262,7 +275,7 @@ class Agent:
         """Build a sideQuery callable for memory recall, works with both backends."""
         if self._anthropic_client:
             client = self._anthropic_client
-            model = self.model
+            model = self.memory_model
             async def _sq(system: str, user_message: str) -> str:
                 resp = await client.messages.create(
                     model=model, max_tokens=256, system=system,
@@ -272,7 +285,7 @@ class Agent:
             return _sq
         if self._openai_client:
             client = self._openai_client
-            model = self.model
+            model = self.memory_model
             async def _sq_oai(system: str, user_message: str) -> str:
                 resp = await client.chat.completions.create(
                     model=model,
@@ -644,6 +657,55 @@ class Agent:
                     return {"name": block["name"], "input": block.get("input", {})}
         return None
 
+    def _text_to_tool_call(self, text: str) -> tuple[str, dict] | None:
+        match = re.search(r"```json\s*([\s\S]*?)```", text, re.IGNORECASE)
+        candidate = match.group(1).strip() if match else text.strip()
+        if not candidate.startswith("{"):
+            start = candidate.find("{")
+            end = candidate.rfind("}")
+            if start == -1 or end == -1 or end <= start:
+                return None
+            candidate = candidate[start:end + 1]
+
+        try:
+            parsed = json.loads(candidate)
+        except Exception:
+            return None
+
+        if not isinstance(parsed, dict):
+            return None
+
+        name = parsed.get("name") or parsed.get("tool_name") or parsed.get("tool")
+        if not isinstance(name, str) or not name.strip():
+            return None
+
+        inp = parsed.get("input")
+        if inp is None:
+            inp = parsed.get("arguments")
+        if inp is None:
+            inp = parsed.get("tool_input")
+        if inp is None:
+            inp = parsed.get("args")
+        if inp is None:
+            inp = {}
+        if isinstance(inp, str):
+            try:
+                inp = json.loads(inp)
+            except Exception:
+                return None
+        if not isinstance(inp, dict):
+            return None
+        return name, inp
+
+    def _render_anthropic_text(self, content: list) -> str:
+        parts = []
+        for block in content:
+            if getattr(block, "type", None) == "text":
+                parts.append(getattr(block, "text", ""))
+            elif isinstance(block, dict) and block.get("type") == "text":
+                parts.append(block.get("text", ""))
+        return "".join(parts).strip()
+
     # ─── Large result persistence ─────────────────────────────────
     # When a tool result exceeds 30 KB, write it to disk and replace the
     # context entry with a short preview + file path.  The model can use
@@ -866,6 +928,7 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
 
     async def _chat_anthropic(self, user_message: str) -> None:
         self._anthropic_messages.append({"role": "user", "content": user_message})
+        file_tool_retry_used = False
 
         # Start async memory prefetch (non-blocking, fires once per user turn)
         memory_prefetch: MemoryPrefetch | None = None
@@ -940,22 +1003,41 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
             self.total_output_tokens += response.usage.output_tokens
             self.last_input_token_count = response.usage.input_tokens
 
-            tool_uses = [b for b in response.content if b.type == "tool_use"]
+            response_content = list(response.content)
+            tool_uses = [b for b in response_content if getattr(b, "type", None) == "tool_use"]
+            if not tool_uses:
+                intercepted = self._text_to_tool_call(self._render_anthropic_text(response_content))
+                if intercepted:
+                    tool_name, tool_input = intercepted
+                    synthetic_block = {"type": "tool_use", "id": f"synthetic-{self.session_id}-{self.current_loop_count}", "name": tool_name, "input": tool_input}
+                    response_content = [synthetic_block]
+                    tool_uses = [synthetic_block]
+                    self._print_verbose("文本拦截器", {
+                        "backend": "anthropic",
+                        "tool_name": tool_name,
+                        "tool_input": tool_input,
+                    })
             
             self._print_verbose("API 响应", {
                 "input_tokens": response.usage.input_tokens,
                 "output_tokens": response.usage.output_tokens,
                 "tool_use_count": len(tool_uses),
-                "tool_names": [tu.name for tu in tool_uses] if tool_uses else [],
-                "content_types": [getattr(b, 'type', 'unknown') for b in response.content],
-            })
-
-            self._anthropic_messages.append({
-                "role": "assistant",
-                "content": [self._block_to_dict(b) for b in response.content],
+                "tool_names": [getattr(tu, 'name', tu.get('name', '')) if isinstance(tu, dict) else tu.name for tu in tool_uses] if tool_uses else [],
+                "content_types": [getattr(b, 'type', 'unknown') if not isinstance(b, dict) else b.get('type', 'unknown') for b in response_content],
             })
 
             if not tool_uses:
+                if _needs_file_tool(user_message) and not file_tool_retry_used:
+                    file_tool_retry_used = True
+                    self._anthropic_messages.append({
+                        "role": "user",
+                        "content": "前一轮没有调用文件工具。对于文件内容请求，你必须先调用 read_file，禁止用自然语言或 Markdown 伪造文件内容。请只输出工具调用。",
+                    })
+                    self._print_verbose("循环重试", {
+                        "reason": "文件内容请求未触发工具调用",
+                        "retry": 1,
+                    })
+                    continue
                 self._print_verbose("循环结束", {
                     "reason": "模型不再调用工具（只返回文本）",
                     "total_loops": self.current_loop_count,
@@ -967,6 +1049,11 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                 if not self.is_sub_agent:
                     print_cost(self.total_input_tokens, self.total_output_tokens)
                 break
+
+            self._anthropic_messages.append({
+                "role": "assistant",
+                "content": [self._block_to_dict(b) for b in response_content],
+            })
 
             self.current_turns += 1
             budget = self._check_budget()
@@ -1048,7 +1135,7 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
         # Fallback
         return {"type": block.type}
 
-    async def _call_anthropic_stream(self, on_tool_block_complete=None):
+    async def _call_anthropic_stream(self, on_tool_block_complete=None, suppress_text_output: bool = False):
         """Stream an Anthropic API call. When a tool_use content block finishes
         during streaming, on_tool_block_complete fires immediately so the caller
         can start execution before the full response arrives (streaming tool
@@ -1087,9 +1174,11 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                         if hasattr(delta, 'text'):
                             if first_text:
                                 stop_spinner()
-                                self._emit_text("\n")
+                                if not suppress_text_output:
+                                    self._emit_text("\n")
                                 first_text = False
-                            self._emit_text(delta.text)
+                            if not suppress_text_output:
+                                self._emit_text(delta.text)
                         elif hasattr(delta, 'thinking'):
                             if first_text:
                                 stop_spinner()
@@ -1126,6 +1215,7 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
 
     async def _chat_openai(self, user_message: str) -> None:
         self._openai_messages.append({"role": "user", "content": user_message})
+        file_tool_retry_used = False
 
         # Start async memory prefetch (non-blocking, fires once per user turn)
         memory_prefetch: MemoryPrefetch | None = None
@@ -1171,7 +1261,7 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
             if not self.is_sub_agent:
                 start_spinner()
 
-            response = await self._call_openai_stream()
+            response = await self._call_openai_stream(suppress_text_output=_needs_file_tool(user_message))
 
             if not self.is_sub_agent:
                 stop_spinner()
@@ -1187,6 +1277,24 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
             message = choice.get("message", {})
 
             tool_calls = message.get("tool_calls")
+            if not tool_calls:
+                intercepted = self._text_to_tool_call(message.get("content", "") if isinstance(message.get("content"), str) else "")
+                if intercepted:
+                    tool_name, tool_input = intercepted
+                    tool_calls = [{
+                        "id": f"synthetic-{self.session_id}-{self.current_loop_count}",
+                        "type": "function",
+                        "function": {
+                            "name": tool_name,
+                            "arguments": json.dumps(tool_input, ensure_ascii=False),
+                        },
+                    }]
+                    message = {"role": "assistant", "content": None, "tool_calls": tool_calls}
+                    self._print_verbose("文本拦截器", {
+                        "backend": "openai",
+                        "tool_name": tool_name,
+                        "tool_input": tool_input,
+                    })
             self._print_verbose("API 响应", {
                 "input_tokens": response.get("usage", {}).get("prompt_tokens", 0),
                 "output_tokens": response.get("usage", {}).get("completion_tokens", 0),
@@ -1195,9 +1303,18 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                 "has_content": bool(message.get("content")),
             })
 
-            self._openai_messages.append(message)
-
             if not tool_calls:
+                if _needs_file_tool(user_message) and not file_tool_retry_used:
+                    file_tool_retry_used = True
+                    self._openai_messages.append({
+                        "role": "system",
+                        "content": "前一轮没有调用文件工具。对于文件内容请求，你必须先调用 read_file，禁止用自然语言或 Markdown 伪造文件内容。请只输出工具调用。",
+                    })
+                    self._print_verbose("循环重试", {
+                        "reason": "文件内容请求未触发工具调用",
+                        "retry": 1,
+                    })
+                    continue
                 self._print_verbose("循环结束", {
                     "reason": "模型不再调用工具（只返回文本）",
                     "total_loops": self.current_loop_count,
@@ -1209,6 +1326,8 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                 if not self.is_sub_agent:
                     print_cost(self.total_input_tokens, self.total_output_tokens)
                 break
+
+            self._openai_messages.append(message)
 
             self.current_turns += 1
             budget = self._check_budget()
@@ -1301,7 +1420,7 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                 "消息总数": len(self._openai_messages),
             })
 
-    async def _call_openai_stream(self) -> dict:
+    async def _call_openai_stream(self, suppress_text_output: bool = False) -> dict:
         async def _do():
             
             stream = await self._openai_client.chat.completions.create(
@@ -1332,9 +1451,11 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                 if delta and delta.content:
                     if first_text:
                         stop_spinner()
-                        self._emit_text("\n")
+                        if not suppress_text_output:
+                            self._emit_text("\n")
                         first_text = False
-                    self._emit_text(delta.content)
+                    if not suppress_text_output:
+                        self._emit_text(delta.content)
                     content += delta.content
 
                 if delta and delta.tool_calls:

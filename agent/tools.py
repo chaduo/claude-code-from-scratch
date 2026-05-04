@@ -4,12 +4,14 @@ grep_search, run_shell, skill, enter/exit_plan_mode, agent."""
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import json
 import os
 import re
 import subprocess
 import sys
+from locale import getpreferredencoding
 from pathlib import Path
 
 from .memory import get_memory_dir
@@ -201,7 +203,11 @@ def get_deferred_tool_names(all_tools: list[ToolDef] | None = None) -> list[str]
 
 def _read_file(inp: dict) -> str:
     try:
-        content = Path(inp["file_path"]).read_text()
+        path = Path(inp["file_path"])
+        try:
+            content = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            content = path.read_text(encoding=getpreferredencoding(False), errors="replace")
         lines = content.split("\n")
         numbered = "\n".join(f"{i+1:4d} | {line}" for i, line in enumerate(lines))
         return numbered
@@ -213,7 +219,11 @@ def _write_file(inp: dict) -> str:
     try:
         path = Path(inp["file_path"])
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(inp["content"])
+        check_result = _validate_python_write(path, inp["content"])
+        if check_result is not None:
+            return check_result
+
+        path.write_text(inp["content"], encoding="utf-8")
         _auto_update_memory_index(str(path))
         lines = inp["content"].split("\n")
         line_count = len(lines)
@@ -234,7 +244,10 @@ def _auto_update_memory_index(file_path: str) -> None:
                 if f.name == "MEMORY.md":
                     continue
                 try:
-                    raw = f.read_text()
+                    try:
+                        raw = f.read_text(encoding="utf-8")
+                    except UnicodeDecodeError:
+                        raw = f.read_text(encoding=getpreferredencoding(False), errors="replace")
                     name_match = re.search(r"^name:\s*(.+)$", raw, re.MULTILINE)
                     type_match = re.search(r"^type:\s*(.+)$", raw, re.MULTILINE)
                     desc_match = re.search(r"^description:\s*(.+)$", raw, re.MULTILINE)
@@ -284,6 +297,28 @@ def _generate_diff(old_content: str, old_string: str, new_string: str) -> str:
     return "\n".join(parts)
 
 
+def _validate_python_write(path: Path, code_content: str) -> str | None:
+    if path.suffix != ".py":
+        return None
+
+    print(f"🛡️ [沙盒安检] 正在对 {path} 进行 AST 静态语法分析...")
+    try:
+        ast.parse(code_content)
+        print("✅ [沙盒安检] AST 检查通过，未发现语法致命缺陷。")
+        return None
+    except SyntaxError as e:
+        error_msg = (
+            f"❌ [AST 拦截器警告] 代码写入失败！\n"
+            f"原因: 检测到致命的 Python 语法错误 (SyntaxError)。\n"
+            f"出错行号: {e.lineno}\n"
+            f"错误详情: {e.msg}\n"
+            f"出错代码片段: {e.text.strip() if e.text else '未知'}\n"
+            f"👉 系统指令: 硬盘写入已被强行拦截。请仔细检查你的代码缩进、括号闭合或语法，修复上述错误后重新调用写入工具！"
+        )
+        print(error_msg)
+        return error_msg
+
+
 def _edit_file(inp: dict) -> str:
     try:
         path = Path(inp["file_path"])
@@ -298,7 +333,11 @@ def _edit_file(inp: dict) -> str:
             return f"Error: old_string found {count} times in {inp['file_path']}. Must be unique."
 
         new_content = content.replace(actual, inp["new_string"], 1)
-        path.write_text(new_content)
+        check_result = _validate_python_write(path, new_content)
+        if check_result is not None:
+            return check_result
+
+        path.write_text(new_content, encoding="utf-8")
 
         diff = _generate_diff(content, actual, inp["new_string"])
         quote_note = " (matched via quote normalization)" if actual != inp["old_string"] else ""

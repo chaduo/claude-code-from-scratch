@@ -10,15 +10,16 @@ requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
     "anthropic>=0.40.0",
+    "httpx>=0.27.0",
     "openai>=1.50.0",
     "rich>=13.0.0",
 ]
 
 [project.scripts]
-mini-claude-py = "mini_claude.__main__:main"
+mini-claude-py = "agent.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["mini_claude*"]
+include = ["agent*", "mini_claude*"]
 
 [tool.setuptools.package-data]
-mini_claude = ["system_prompt.md"]
+agent = []

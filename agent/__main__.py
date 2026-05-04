@@ -28,7 +28,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dont-ask", action="store_true", help="Auto-deny confirmations (for CI)")
     parser.add_argument("--thinking", action="store_true", help="Enable extended thinking")
     parser.add_argument("--model", "-m", default=None, help="Model to use")
+    parser.add_argument("--memory-model", default=None, help="Model used for semantic memory recall")
     parser.add_argument("--api-base", default=None, help="OpenAI-compatible API base URL")
+    parser.add_argument("--api-key", default=None, help="API key for OpenAI-compatible or Anthropic endpoints")
     parser.add_argument("--resume", action="store_true", help="Resume last session")
     parser.add_argument("--max-cost", type=float, default=None, help="Max USD spend")
     parser.add_argument("--max-turns", type=int, default=None, help="Max agentic turns")
@@ -203,7 +205,9 @@ Options:
   --dont-ask          Auto-deny anything needing confirmation (for CI)
   --thinking          Enable extended thinking (Anthropic only)
   --model, -m         Model to use (default: claude-opus-4-6, or MINI_CLAUDE_MODEL env)
-  --api-base URL      Use OpenAI-compatible API endpoint (key via env var)
+    --memory-model      Model used for semantic memory recall (default: same as --model)
+    --api-base URL      OpenAI-compatible API endpoint, e.g. http://172.20.10.4:11434/v1
+    --api-key KEY       API key for OpenAI-compatible or Anthropic endpoints
   --resume            Resume the last session
   --max-cost USD      Stop when estimated cost exceeds this amount
   --max-turns N       Stop after N agentic turns
@@ -232,40 +236,42 @@ Examples:
     permission_mode = _resolve_permission_mode(args)
     model = args.model or os.environ.get("MINI_CLAUDE_MODEL", "claude-opus-4-6")
     api_base = args.api_base
+    api_key = args.api_key
 
     # Resolve API config
     resolved_api_base = api_base
-    resolved_api_key: str | None = None
+    resolved_api_key: str | None = api_key
     resolved_use_openai = bool(api_base)
 
-    if os.environ.get("OPENAI_API_KEY") and os.environ.get("OPENAI_BASE_URL"):
+    if not resolved_api_key and os.environ.get("OPENAI_API_KEY") and os.environ.get("OPENAI_BASE_URL"):
         resolved_api_key = os.environ["OPENAI_API_KEY"]
         resolved_api_base = resolved_api_base or os.environ.get("OPENAI_BASE_URL")
         resolved_use_openai = True
-    elif os.environ.get("ANTHROPIC_API_KEY"):
+    elif not resolved_api_key and os.environ.get("ANTHROPIC_API_KEY"):
         resolved_api_key = os.environ["ANTHROPIC_API_KEY"]
         resolved_api_base = resolved_api_base or os.environ.get("ANTHROPIC_BASE_URL")
         resolved_use_openai = False
-    elif os.environ.get("OPENAI_API_KEY"):
+    elif not resolved_api_key and os.environ.get("OPENAI_API_KEY"):
         resolved_api_key = os.environ["OPENAI_API_KEY"]
         resolved_api_base = resolved_api_base or os.environ.get("OPENAI_BASE_URL")
         resolved_use_openai = True
 
     if not resolved_api_key and api_base:
-        resolved_api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+        resolved_api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY") or "ollama"
         resolved_use_openai = True
 
     if not resolved_api_key:
         print_error(
             "API key is required.\n"
-            "  Set ANTHROPIC_API_KEY (+ optional ANTHROPIC_BASE_URL) for Anthropic format,\n"
-            "  or OPENAI_API_KEY + OPENAI_BASE_URL for OpenAI-compatible format."
+            "  Use --api-base http://<ubuntu-ip>:11434/v1 --api-key ollama for OpenAI-compatible local endpoints,\n"
+            "  or set ANTHROPIC_API_KEY (+ optional ANTHROPIC_BASE_URL) for Anthropic format."
         )
         sys.exit(1)
 
     agent = Agent(
         permission_mode=permission_mode,
         model=model,
+        memory_model=args.memory_model,
         thinking=args.thinking,
         max_cost_usd=args.max_cost,
         max_turns=args.max_turns,

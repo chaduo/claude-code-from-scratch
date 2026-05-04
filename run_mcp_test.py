@@ -1,6 +1,6 @@
 ﻿import asyncio
 import json
-from mini_claude.mcp_client import McpManager
+from agent.mcp_client import McpManager
 
 async def main():
     with open('.mcp.json', 'r') as f:
