@@ -5,6 +5,7 @@ Mirrors Claude Code's agent architecture."""
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import re
@@ -16,6 +17,8 @@ from typing import Any, Callable, Awaitable
 import anthropic
 import httpx
 import openai
+
+from .telemetry import log_agent_turn
 
 from .tools import (
     tool_definitions,
@@ -445,6 +448,27 @@ class Agent:
     async def compact(self) -> None:
         await self._compact_conversation()
 
+    async def aclose(self) -> None:
+        """Release API clients and MCP connections before process exit."""
+        try:
+            if self._mcp_manager:
+                await self._mcp_manager.disconnect_all()
+        except Exception:
+            pass
+
+        for client in (self._openai_client, self._anthropic_client):
+            if not client:
+                continue
+            close_fn = getattr(client, "aclose", None) or getattr(client, "close", None)
+            if not close_fn:
+                continue
+            try:
+                result = close_fn()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                pass
+
     # ─── Session ──────────────────────────────────────────────
 
     def restore_session(self, data: dict) -> None:
@@ -456,6 +480,49 @@ class Agent:
 
     def _get_message_count(self) -> int:
         return len(self._openai_messages) if self.use_openai else len(self._anthropic_messages)
+
+    def _context_size_bytes(self) -> int:
+        messages = self._openai_messages if self.use_openai else self._anthropic_messages
+        try:
+            return len(json.dumps(messages, ensure_ascii=False, default=str))
+        except Exception:
+            return len(messages)
+
+    def _log_turn_telemetry(
+        self,
+        *,
+        prompt: str,
+        tool_calls: list,
+        tokens_used: int,
+        ast_intercepted: bool,
+        context_size_before: int,
+        context_size_after: int,
+    ) -> None:
+        try:
+            normalized_tool_calls: list[dict] = []
+            for tool_call in tool_calls or []:
+                if isinstance(tool_call, dict):
+                    name = tool_call.get("name")
+                    if not name and isinstance(tool_call.get("function"), dict):
+                        name = tool_call["function"].get("name")
+                    if name:
+                        normalized_tool_calls.append({"name": name})
+                    continue
+                name = getattr(tool_call, "name", None)
+                if name:
+                    normalized_tool_calls.append({"name": name})
+
+            log_agent_turn(
+                self.session_id,
+                prompt,
+                normalized_tool_calls,
+                tokens_used,
+                ast_intercepted,
+                context_size_before,
+                context_size_after,
+            )
+        except Exception:
+            pass
 
     def _auto_save(self) -> None:
         try:
@@ -1005,6 +1072,7 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
 
             response_content = list(response.content)
             tool_uses = [b for b in response_content if getattr(b, "type", None) == "tool_use"]
+            intercepted = None
             if not tool_uses:
                 intercepted = self._text_to_tool_call(self._render_anthropic_text(response_content))
                 if intercepted:
@@ -1025,6 +1093,10 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                 "tool_names": [getattr(tu, 'name', tu.get('name', '')) if isinstance(tu, dict) else tu.name for tu in tool_uses] if tool_uses else [],
                 "content_types": [getattr(b, 'type', 'unknown') if not isinstance(b, dict) else b.get('type', 'unknown') for b in response_content],
             })
+
+            context_size_before = self._context_size_bytes()
+            ast_intercepted = intercepted is not None
+            tokens_used = response.usage.input_tokens + response.usage.output_tokens
 
             if not tool_uses:
                 if _needs_file_tool(user_message) and not file_tool_retry_used:
@@ -1111,6 +1183,16 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
             if not context_break and tool_results:
                 self._anthropic_messages.append({"role": "user", "content": tool_results})
             self._context_cleared = False
+
+            context_size_after = self._context_size_bytes()
+            self._log_turn_telemetry(
+                prompt=user_message,
+                tool_calls=tool_uses,
+                tokens_used=tokens_used,
+                ast_intercepted=ast_intercepted,
+                context_size_before=context_size_before,
+                context_size_after=context_size_after,
+            )
 
             self._print_verbose("工具执行完成", {
                 "executed_tools": len(tool_results),
@@ -1277,6 +1359,7 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
             message = choice.get("message", {})
 
             tool_calls = message.get("tool_calls")
+            intercepted = None
             if not tool_calls:
                 intercepted = self._text_to_tool_call(message.get("content", "") if isinstance(message.get("content"), str) else "")
                 if intercepted:
@@ -1302,6 +1385,10 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                 "tool_names": [tc.get("function", {}).get("name", "") for tc in tool_calls] if tool_calls else [],
                 "has_content": bool(message.get("content")),
             })
+
+            context_size_before = self._context_size_bytes()
+            ast_intercepted = intercepted is not None
+            tokens_used = response.get("usage", {}).get("prompt_tokens", 0) + response.get("usage", {}).get("completion_tokens", 0)
 
             if not tool_calls:
                 if _needs_file_tool(user_message) and not file_tool_retry_used:
@@ -1408,6 +1495,15 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                         self._openai_messages.append({"role": "tool", "tool_call_id": ct["tc"]["id"], "content": res})
 
             self._context_cleared = False
+            context_size_after = self._context_size_bytes()
+            self._log_turn_telemetry(
+                prompt=user_message,
+                tool_calls=tool_calls or [],
+                tokens_used=tokens_used,
+                ast_intercepted=ast_intercepted,
+                context_size_before=context_size_before,
+                context_size_after=context_size_after,
+            )
             self._print_verbose("工具执行完成", {
                 "executed_tools": len(oai_checked),
                 "messages_count": len(self._openai_messages),

@@ -191,6 +191,20 @@ async def run_repl(agent: Agent) -> None:
                 print_error(str(e))
 
 
+async def _run_one_shot(agent: Agent, prompt: str) -> None:
+    try:
+        await agent.chat(prompt)
+    finally:
+        await agent.aclose()
+
+
+async def _run_interactive(agent: Agent) -> None:
+    try:
+        await run_repl(agent)
+    finally:
+        await agent.aclose()
+
+
 def main() -> None:
     args = parse_args()
 
@@ -301,13 +315,13 @@ Examples:
     if prompt:
         # One-shot mode
         try:
-            asyncio.run(agent.chat(prompt))
+            asyncio.run(_run_one_shot(agent, prompt))
         except Exception as e:
             print_error(str(e))
             sys.exit(1)
     else:
         # Interactive REPL
-        asyncio.run(run_repl(agent))
+        asyncio.run(_run_interactive(agent))
 
 
 if __name__ == "__main__":

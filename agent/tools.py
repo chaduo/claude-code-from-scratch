@@ -21,11 +21,11 @@ from .frontmatter import parse_frontmatter
 
 PermissionMode = str  # "default" | "plan" | "acceptEdits" | "bypassPermissions" | "dontAsk"
 
-READ_TOOLS = {"read_file", "list_files", "grep_search", "web_fetch"}
+READ_TOOLS = {"read_file", "list_files", "grep_search", "search_code", "web_fetch"}
 EDIT_TOOLS = {"write_file", "edit_file"}
 
 # Concurrency-safe tools can run in parallel (read-only, no side effects)
-CONCURRENCY_SAFE_TOOLS = {"read_file", "list_files", "grep_search", "web_fetch"}
+CONCURRENCY_SAFE_TOOLS = {"read_file", "list_files", "grep_search", "search_code", "web_fetch"}
 
 IS_WIN = sys.platform == "win32"
 
@@ -131,6 +131,17 @@ tool_definitions: list[ToolDef] = [
                 "max_length": {"type": "number", "description": "Maximum content length in characters (default 50000)"},
             },
             "required": ["url"],
+        },
+    },
+    {
+        "name": "search_code",
+        "description": "Use semantic search over the local codebase to find the most relevant files and code snippets when you do not know where a symbol or logic lives.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "A natural-language description of the code you are looking for"},
+            },
+            "required": ["query"],
         },
     },
     {
@@ -498,6 +509,15 @@ def _web_fetch(inp: dict) -> str:
     return text or "(empty response)"
 
 
+def _search_code(inp: dict) -> str:
+    try:
+        from rag_tool import search_code
+
+        return search_code(inp["query"])
+    except Exception as e:
+        return f"Error searching code: {e}"
+
+
 # ─── Dangerous command patterns ─────────────────────────────
 
 DANGEROUS_PATTERNS = [
@@ -722,6 +742,7 @@ async def execute_tool(
         "edit_file": _edit_file,
         "list_files": _list_files,
         "grep_search": _grep_search,
+        "search_code": _search_code,
         "run_shell": _run_shell,
         "web_fetch": _web_fetch,
     }

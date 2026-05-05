@@ -11,7 +11,7 @@ from .tools import tool_definitions, ToolDef
 
 # ─── Read-only tools (for explore and plan agents) ──────────
 
-READ_ONLY_TOOLS = {"read_file", "list_files", "grep_search"}
+READ_ONLY_TOOLS = {"read_file", "list_files", "grep_search", "search_code"}
 
 EXPLORE_PROMPT = """You are a file search specialist for Mini Claude Code. You excel at thoroughly navigating and exploring codebases.
 

@@ -104,20 +104,28 @@ _spinner_thread: threading.Thread | None = None
 _spinner_stop = threading.Event()
 
 
+def _get_spinner_frames() -> list[str]:
+    encoding = (sys.stdout.encoding or "").lower()
+    if encoding.startswith("utf"):
+        return SPINNER_FRAMES
+    return ["-", "\\", "|", "/"]
+
+
 def start_spinner(label: str = "Thinking") -> None:
     global _spinner_thread
     if _spinner_thread is not None:
         return
     _spinner_stop.clear()
+    frames = _get_spinner_frames()
 
     def _run() -> None:
         frame = 0
-        sys.stdout.write(f"\n  {SPINNER_FRAMES[0]} {label}...")
+        sys.stdout.write(f"\n  {frames[0]} {label}...")
         sys.stdout.flush()
         while not _spinner_stop.is_set():
             time.sleep(0.08)
-            frame = (frame + 1) % len(SPINNER_FRAMES)
-            sys.stdout.write(f"\r  {SPINNER_FRAMES[frame]} {label}...")
+            frame = (frame + 1) % len(frames)
+            sys.stdout.write(f"\r  {frames[frame]} {label}...")
             sys.stdout.flush()
 
     _spinner_thread = threading.Thread(target=_run, daemon=True)
