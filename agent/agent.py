@@ -213,6 +213,7 @@ class Agent:
         self._plan_file_path: str | None = None
         self._plan_approval_fn: Callable[[str], Awaitable[dict]] | None = None
         self._context_cleared: bool = False  # Set when plan approval clears context
+        self._openai_forced_tool_once = os.environ.get("MINI_CLAUDE_FORCE_TOOL_ONCE") or None
 
         # Thinking mode
         self._thinking_mode = self._resolve_thinking_mode()
@@ -1518,14 +1519,25 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
 
     async def _call_openai_stream(self, suppress_text_output: bool = False) -> dict:
         async def _do():
-            
-            stream = await self._openai_client.chat.completions.create(
-                model=self.model,
-                tools=_to_openai_tools(get_active_tool_definitions(self.tools)),
-                messages=self._openai_messages,
-                stream=True,
-                stream_options={"include_usage": True},
-            )
+            forced_tool = self._openai_forced_tool_once
+            active_tools = get_active_tool_definitions(self.tools)
+            if forced_tool:
+                active_tools = [tool for tool in active_tools if tool.get("name") == forced_tool]
+            create_params: dict[str, Any] = {
+                "model": self.model,
+                "tools": _to_openai_tools(active_tools),
+                "messages": self._openai_messages,
+                "stream": True,
+                "stream_options": {"include_usage": True},
+            }
+            if forced_tool:
+                create_params["tool_choice"] = {
+                    "type": "function",
+                    "function": {"name": forced_tool},
+                }
+                self._openai_forced_tool_once = None
+
+            stream = await self._openai_client.chat.completions.create(**create_params)
 
             content = ""
             first_text = True
@@ -1587,6 +1599,7 @@ IMPORTANT: When your plan is complete, you MUST call exit_plan_mode. Do NOT ask 
                     "finish_reason": finish_reason or "stop",
                 }],
                 "usage": usage or {"prompt_tokens": 0, "completion_tokens": 0},
+                "forced_tool": forced_tool,
             }
 
         return await _with_retry(_do)

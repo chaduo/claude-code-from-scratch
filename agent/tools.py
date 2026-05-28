@@ -712,7 +712,8 @@ async def execute_tool(
 
     if name in ("write_file", "edit_file") and read_file_state is not None:
         abs_path = str(Path(inp["file_path"]).resolve())
-        if os.path.exists(abs_path):
+        allow_unread_repair_write = os.environ.get("MINI_CLAUDE_ALLOW_UNREAD_REPAIR_EDIT") == "1"
+        if os.path.exists(abs_path) and not allow_unread_repair_write:
             if abs_path not in read_file_state:
                 verb = "writing" if name == "write_file" else "editing"
                 return f"Error: You must read this file before {verb}. Use read_file first to see its current contents."

@@ -127,7 +127,7 @@ EVAL_SUITE = [
 def run_agent_instruction(instruction: str, timeout: int = 120) -> tuple[bool, str]:
     """通过 subprocess 启动本地 agent，并把任务指令写入 stdin。"""
     workspace_root = Path(__file__).resolve().parent
-    api_base = os.environ.get("MINI_CLAUDE_API_BASE", "http://172.20.10.4:11434/v1")
+    api_base = os.environ.get("MINI_CLAUDE_API_BASE", "http://127.0.0.1:11434/v1")
     api_key = os.environ.get("MINI_CLAUDE_API_KEY", "ollama")
     model = os.environ.get("MINI_CLAUDE_MODEL", "qwen2.5-coder:7b")
     memory_model = os.environ.get("MINI_CLAUDE_MEMORY_MODEL", model)

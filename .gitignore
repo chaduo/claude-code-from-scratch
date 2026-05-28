@@ -6,3 +6,32 @@ __pycache__/
 *.egg-info/
 build/
 .chroma_db/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+*$py.class
+*.log
+*.tmp
+*.bak
+
+# Local eval/runtime artifacts
+agent_metrics.csv
+agent_metrics.jsonl
+samples_raw.jsonl
+safe_test_dir/
+config.json
+
+# Local scratch files from manual tool/edit tests
+/buggy.py
+/config.py
+/main.py
+/math_utils.py
+/target.py
+
+# Local vector/cache/db artifacts
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal

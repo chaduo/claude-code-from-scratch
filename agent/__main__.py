@@ -34,6 +34,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--resume", action="store_true", help="Resume last session")
     parser.add_argument("--max-cost", type=float, default=None, help="Max USD spend")
     parser.add_argument("--max-turns", type=int, default=None, help="Max agentic turns")
+    parser.add_argument("--context-pack-file", default=None, help="Prepend an Agent Context Pack markdown file to the prompt")
     parser.add_argument("--verbose", "-v", action="store_true", help="Enable verbose debug mode (show loop details)")
     parser.add_argument("--help", "-h", action="store_true", help="Show help")
     return parser.parse_args()
@@ -220,11 +221,13 @@ Options:
   --thinking          Enable extended thinking (Anthropic only)
   --model, -m         Model to use (default: claude-opus-4-6, or MINI_CLAUDE_MODEL env)
     --memory-model      Model used for semantic memory recall (default: same as --model)
-    --api-base URL      OpenAI-compatible API endpoint, e.g. http://172.20.10.4:11434/v1
+    --api-base URL      OpenAI-compatible API endpoint, e.g. http://127.0.0.1:11434/v1
     --api-key KEY       API key for OpenAI-compatible or Anthropic endpoints
   --resume            Resume the last session
   --max-cost USD      Stop when estimated cost exceeds this amount
   --max-turns N       Stop after N agentic turns
+  --context-pack-file FILE
+                       Prepend an Agent Context Pack markdown file to the prompt
   --help, -h          Show this help
 
 REPL commands:
@@ -242,6 +245,7 @@ Examples:
   mini-claude --plan "how would you refactor this?"
   mini-claude --max-cost 0.50 --max-turns 20 "implement feature X"
   OPENAI_API_KEY=sk-xxx mini-claude --api-base https://aihubmix.com/v1 --model gpt-4o "hello"
+  mini-claude --context-pack-file context_pack.md "fix the reported issue"
   mini-claude --resume
   mini-claude  # starts interactive REPL
 """)
@@ -311,6 +315,22 @@ Examples:
             print_info("No previous sessions found.")
 
     prompt = " ".join(args.prompt) if args.prompt else None
+    if args.context_pack_file:
+        try:
+            context_pack = open(args.context_pack_file, "r", encoding="utf-8").read().strip()
+        except OSError as error:
+            print_error(f"Failed to read context pack file: {error}")
+            sys.exit(1)
+
+        if not prompt:
+            print_error("--context-pack-file requires a one-shot prompt.")
+            sys.exit(1)
+
+        prompt = (
+            f"{context_pack}\n\n"
+            "## User Request\n\n"
+            f"{prompt}\n"
+        )
 
     if prompt:
         # One-shot mode
